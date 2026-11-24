@@ -4,8 +4,9 @@ import builtins
 import drawing
 import editor
 import errors
+import gleam/int
+import gleam/list
 import gleam/result
-import gleam/string
 import lustre
 import lustre/attribute as attr
 import lustre/effect.{type Effect}
@@ -13,6 +14,7 @@ import lustre/element.{type Element}
 import lustre/element/html
 import lustre/event
 import parser
+import render
 import shape.{type Path}
 
 /// Your app's public address, once you've deployed it in Problem 13, such as
@@ -30,6 +32,34 @@ pub const include_video_in_gallery = False
 
 const default_code = "fn draw(shape_slider: Int) -> List(Path) {\n  [Path(Line(Point(0, 0), Point(100, 100)), 0, 10, 2)]\n}\n"
 
+// Stroke colours the app assigns, cycling when a drawing has more paths than
+// colours. They match the editor palette so lines stay visible on the dark canvas.
+const path_colors = [
+  "#e8d8b0", "#89ddff", "#c792ea", "#c3e88d", "#f78c6c", "#82aaff", "#ffcb6b",
+]
+
+fn path_color(index: Int) -> String {
+  let count = list.length(path_colors)
+  let at = case int.modulo(index, count) {
+    Ok(n) -> n
+    Error(_) -> 0
+  }
+  case list.drop(path_colors, at) {
+    [color, ..] -> color
+    [] -> "#e8d8b0"
+  }
+}
+
+// Convert every path and replace the canvas drawing. An empty list clears it.
+// Called on every edit, including one that draws nothing or hasn't changed.
+fn show_drawing(paths: List(Path)) -> Nil {
+  render.set_drawing(
+    list.index_map(paths, fn(path, index) {
+      render.render_path(path, path_color(index))
+    }),
+  )
+}
+
 // ── Model ──────────────────────────────────────────────────────────────────────
 
 pub type Model {
@@ -38,6 +68,7 @@ pub type Model {
     source: String,
     // Whether the code editor is shown.
     code_open: Bool,
+    // A human-readable error, or "" when the drawing evaluated.
     output: String,
   )
 }
@@ -80,18 +111,20 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
   case msg {
     ToggleCode -> #(Model(..model, code_open: !model.code_open), effect.none())
 
-    // After each keystroke in the editor, evaluate user code and report errors.
+    // After each keystroke in the editor, evaluate user code and animate it.
+    // set_drawing runs on every edit, even when the list is empty or unchanged.
     SetCode(text) ->
       case run_source(10, text) {
-        // Parsed and evaluated: show the result.
+        // Parsed and evaluated: animate these paths. Speed stays at the canvas
+        // default (normal) and the clock stops when the last path finishes.
         Ok(paths) -> #(
-          Model(..model, output: string.inspect(paths), source: text),
-          effect.none(),
+          Model(..model, output: "", source: text),
+          effect.from(fn(_) { show_drawing(paths) }),
         )
-        // Broken (parse or evaluation): show the error.
-        Error(msg) -> #(
-          Model(..model, output: msg, source: text),
-          effect.none(),
+        // Broken (parse or evaluation): tell the user and draw nothing.
+        Error(message) -> #(
+          Model(..model, output: message, source: text),
+          effect.from(fn(_) { render.set_drawing([]) }),
         )
       }
   }
@@ -120,8 +153,19 @@ pub fn view(model: Model) -> Element(Msg) {
 fn view_anim(model: Model) -> Element(Msg) {
   html.div([attr.class("canvas-area")], [
     view_reveal_code(model),
-    html.pre([attr.class("output")], [html.text(model.output)]),
+    // canvas.mjs looks up this id; .canvas sizes the square in animator.css.
+    html.canvas([attr.id("animation-canvas"), attr.class("canvas")]),
+    view_error(model),
   ])
+}
+
+// Shown only when evaluation failed, over the canvas, so a good drawing is
+// just the animation.
+fn view_error(model: Model) -> Element(Msg) {
+  case model.output {
+    "" -> element.none()
+    message -> html.pre([attr.class("canvas-error")], [html.text(message)])
+  }
 }
 
 // The button that brings the code column back, overlaid on the top-left of the
