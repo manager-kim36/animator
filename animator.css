@@ -166,6 +166,29 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
    code column is hidden. */
 .app.code-hidden .output { padding-top: 48px; }
 
+/* Evaluation errors sit over the animation so the canvas keeps its square. */
+.canvas-error {
+  position: absolute;
+  z-index: 5;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  max-height: 40%;
+  margin: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid #4a4a8a;
+  border-radius: 4px;
+  background: rgba(15, 15, 30, 0.92);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #ffb4a8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.app.code-hidden .canvas-error { top: 48px; }
+
 /* Button that reveals the code column again when it is hidden. */
 .reveal-code {
   position: absolute;
