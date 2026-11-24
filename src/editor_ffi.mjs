@@ -16,6 +16,7 @@ let cmView = null; // the live EditorView, or null when no editor is mounted
 let cmOnChange = null; // Gleam callback: receives the document text on every edit
 let cmModulePromise = null; // cached import of the CodeMirror bundle
 let cmObserver = null; // watches the page for a replaced mount node (see reattachEditor)
+let mountGeneration = 0; // bumps on every mount so a slow earlier load can't overwrite a newer drawing
 
 // Lezer highlight-tag → token-name mapping for our hand-written Gleam tokenizer.
 // (The grammar itself is small enough that a StreamLanguage tokenizer is simpler
@@ -162,7 +163,10 @@ function reattachEditor() {
 
 export function mountEditor(initialText, onChange) {
   // Tear down any editor from a previous drawing first, so mounting is
-  // self-contained: switching drawings just calls this again.
+  // self-contained: switching drawings just calls this again. CodeMirror loads
+  // asynchronously, so a mount that started earlier must not finish afterwards
+  // and put the previous drawing back.
+  const generation = ++mountGeneration;
   if (cmView) {
     cmView.destroy();
     cmView = null;
@@ -175,9 +179,11 @@ export function mountEditor(initialText, onChange) {
   // The mount effect can run before Lustre has committed the #code-editor
   // node to the DOM, so wait for it to appear before loading CodeMirror.
   waitForElement("code-editor", 120).then((mount) => {
+    if (generation !== mountGeneration) return;
     if (!mount) return; // editor closed before the node ever appeared
     loadCodeMirror()
       .then((CM) => {
+        if (generation !== mountGeneration) return;
         const el = document.getElementById("code-editor");
         if (!el) return; // editor was closed before CodeMirror finished loading
         el.innerHTML = "";

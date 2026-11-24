@@ -1,13 +1,16 @@
 //// Animator -- an application for program-generated drawings.
 
 import builtins
+import data
 import drawing
 import editor
 import errors
+import examples
 import gleam/float
 import gleam/int
 import gleam/list
 import gleam/result
+import gleam/string
 import lustre
 import lustre/attribute as attr
 import lustre/effect.{type Effect}
@@ -31,7 +34,12 @@ pub const video_url = ""
 /// Set to True if you would like your video included in the course gallery.
 pub const include_video_in_gallery = False
 
-const default_code = "fn draw(shape_slider: Int) -> List(Path) {\n  [Path(Line(Point(0, 0), Point(100, 100)), 0, 10, 2)]\n}\n"
+const default_code =
+  "fn draw(shape_slider: Int) -> List(Path) {\n  [Path(Line(Point(0, 0), Point(100, 100)), 0, 10, 2)]\n}\n"
+
+// Select value that asks for a name instead of opening a saved drawing.
+// prompt_drawing_name never returns this, so it can't collide with a real name.
+const new_drawing = "__new_drawing__"
 
 // shape_slider is a whole number in [0, 100], the range draw functions expect.
 const shape_min = "0"
@@ -88,6 +96,10 @@ pub type Model {
     shape_slider: Int,
     // The animation rate last sent to render.set_speed. 1.0 is normal.
     speed: Float,
+    // Saved drawings, name then source, in menu order.
+    drawings: List(#(String, String)),
+    // The name of the drawing open in the editor.
+    drawing_name: String,
   )
 }
 
@@ -98,24 +110,47 @@ pub type Msg {
 
   // Layout controls
   ToggleCode
+
+  // Open a saved library (from localStorage, or the examples when there is none).
+  Restore(List(#(String, String)), String)
+  // The menu chose a drawing name, or the new-drawing option.
+  SelectDrawing(String)
+  // prompt_drawing_name returned a name (already trimmed; "" is ignored).
+  AddDrawing(String)
 }
 
 // ── Init ───────────────────────────────────────────────────────────────────────
 
+// The library a browser with nothing saved starts from: the examples, opened
+// on the first one. A new drawing starts from default_code instead.
+fn starter_library() -> #(List(#(String, String)), String, String) {
+  case examples.all {
+    [#(name, source), ..] as drawings -> #(drawings, name, source)
+    [] -> #([#("draw", default_code)], "draw", default_code)
+  }
+}
+
 pub fn init(_flags: Nil) -> #(Model, Effect(Msg)) {
+  let #(drawings, drawing_name, source) = starter_library()
   #(
     Model(
-      source: "",
+      source:,
       code_open: True,
       output: "",
       shape_slider: 0,
       speed: speed_start,
+      drawings:,
+      drawing_name:,
     ),
-    // Effects that happen automatically at the start go here.
-    effect.batch([
-      editor.mount(default_code, SetCode),
-      effect.from(fn(dispatch) { dispatch(SetCode(default_code)) }),
-    ]),
+    // Load the saved library before the first paint. Effects run first, so a
+    // reload opens the stored drawing rather than flashing the examples.
+    effect.from(fn(dispatch) {
+      let #(drawings, drawing_name) = case data.load_library() {
+        Ok(library) -> library
+        Error(_) -> #(drawings, drawing_name)
+      }
+      dispatch(Restore(drawings, drawing_name))
+    }),
   )
 }
 
@@ -140,7 +175,63 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     // After each keystroke in the editor, evaluate user code and animate it.
     // set_drawing runs on every edit, even when the list is empty or unchanged.
     // The current shape slider is what draw receives. Speed is left alone.
-    SetCode(text) -> draw_edited(model, model.shape_slider, text)
+    // The keystroke is also the open drawing's new source, saved immediately
+    // so closing the page loses nothing.
+    SetCode(text) -> {
+      let drawings = list.key_set(model.drawings, model.drawing_name, text)
+      let #(updated, draw_effect) =
+        draw_edited(Model(..model, drawings:), model.shape_slider, text)
+      #(
+        updated,
+        effect.batch([
+          draw_effect,
+          effect.from(fn(_) {
+            data.save_library(drawings, updated.drawing_name)
+          }),
+        ]),
+      )
+    }
+
+    Restore(drawings, name) -> open_known(model, drawings, name)
+
+    SelectDrawing(name) ->
+      case name == new_drawing {
+        True -> #(
+          model,
+          effect.from(fn(dispatch) {
+            // "" means the user cancelled or left the prompt blank.
+            case string.trim(data.prompt_drawing_name()) {
+              "" -> Nil
+              name -> dispatch(AddDrawing(name))
+            }
+          }),
+        )
+        False ->
+          case name == model.drawing_name {
+            True -> #(model, effect.none())
+            False -> open_known(model, model.drawings, name)
+          }
+      }
+
+    AddDrawing(name) ->
+      case name == "" || name == new_drawing {
+        True -> #(model, effect.none())
+        False ->
+          case list.key_find(model.drawings, name) {
+            // The name is already saved: open that drawing, don't replace it.
+            Ok(_) ->
+              case name == model.drawing_name {
+                True -> #(model, effect.none())
+                False -> open_known(model, model.drawings, name)
+              }
+            Error(_) ->
+              open_known(
+                model,
+                list.append(model.drawings, [#(name, default_code)]),
+                name,
+              )
+          }
+      }
 
     // Moving the shape slider re-runs draw. It does not call set_speed.
     SetShape(text) ->
@@ -174,6 +265,44 @@ fn parse_rate(text: String) -> Result(Float, Nil) {
   }
 }
 
+// Open `name` from `drawings`: put its source in the editor, animate it from
+// the start, and remember it as the drawing a reload should reopen. An unknown
+// name opens the first drawing instead, so the editor is never left unmounted.
+fn open_known(
+  model: Model,
+  drawings: List(#(String, String)),
+  name: String,
+) -> #(Model, Effect(Msg)) {
+  let name = case list.key_find(drawings, name) {
+    Ok(_) -> name
+    Error(_) ->
+      case drawings {
+        [#(first, _), ..] -> first
+        [] -> name
+      }
+  }
+  case list.key_find(drawings, name) {
+    Error(_) -> open_known(model, examples.all, starter_name())
+    Ok(source) -> #(
+      Model(..model, drawings:, drawing_name: name, source:),
+      effect.batch([
+        // Mounting replaces the editor text. It does not animate; SetCode does.
+        editor.mount(source, SetCode),
+        effect.from(fn(dispatch) { dispatch(SetCode(source)) }),
+        // A different drawing plays from the beginning. Edits don't: SetCode
+        // alone leaves the clock where the shape slider last had it.
+        effect.from(fn(_) { render.reset_clock() }),
+        effect.from(fn(_) { data.save_library(drawings, name) }),
+      ]),
+    )
+  }
+}
+
+fn starter_name() -> String {
+  let #(_, name, _) = starter_library()
+  name
+}
+
 // Evaluate source at shape_slider and replace the canvas drawing. Speed stays
 // whatever the speed slider last set.
 fn draw_edited(
@@ -183,12 +312,7 @@ fn draw_edited(
 ) -> #(Model, Effect(Msg)) {
   case run_source(shape_slider, source) {
     Ok(paths) -> #(
-      Model(
-        ..model,
-        output: "",
-        source: source,
-        shape_slider: shape_slider,
-      ),
+      Model(..model, output: "", source: source, shape_slider: shape_slider),
       effect.from(fn(_) { show_drawing(paths) }),
     )
     Error(message) -> #(
@@ -217,7 +341,7 @@ pub fn view(model: Model) -> Element(Msg) {
   // mounted CodeMirror editor keeps its state across show/hide.
   html.div([attr.class(app_class)], [
     html.div([attr.class("code-col")], [
-      editor.view_panel(ToggleCode),
+      editor.view_panel(view_drawing_menu(model), ToggleCode),
     ]),
     view_anim(model),
   ])
@@ -231,6 +355,32 @@ fn view_anim(model: Model) -> Element(Msg) {
     view_error(model),
     view_controls(model),
   ])
+}
+
+// The drawings in the library, then an option that asks for a new name.
+// Options start as examples.all until the user adds one or a reload restores
+// a saved library.
+fn view_drawing_menu(model: Model) -> Element(Msg) {
+  html.select(
+    [
+      attr.class("drawing-select"),
+      attr.attribute("data-test-id", "drawing-select"),
+      attr.value(model.drawing_name),
+      event.on_change(SelectDrawing),
+    ],
+    list.append(
+      list.map(model.drawings, fn(drawing) {
+        let #(name, _source) = drawing
+        html.option(
+          [attr.value(name), attr.selected(name == model.drawing_name)],
+          name,
+        )
+      }),
+      [
+        html.option([attr.value(new_drawing)], "new drawing"),
+      ],
+    ),
+  )
 }
 
 fn view_controls(model: Model) -> Element(Msg) {
