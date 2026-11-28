@@ -1,1 +1,7 @@
-Describe your extension(s) here before implementing them.
+Shape tools. The controls under the board include a place button for each basic shape: circle, square, oval, triangle, and pentagon. Choosing a button arms that shape, and choosing the armed button again puts it away. None of these is a new interpreter shape. A circle and an oval are closed chains of straight Path lines, a square is four sides, a triangle is three, and a pentagon is five.
+
+Click to place. With a tool armed, a click on the board is turned into a point in the drawing's coordinates, and the outline around that point is inserted as Path(Line(Point(...), Point(...))) source. Placement calls editor.mount with that program, then evaluates it through the same SetCode path as a keystroke, so the existing interpreter animates the lines. A click does nothing while no tool is armed.
+
+Appending another shape. Placing a shape on a drawing that already has a real program keeps that program and adds the new outline's Path lines after what is already there. Placing again appends another outline instead of wiping the picture, including when the open drawing is one of the examples.
+
+Replacing the default placeholder. A new drawing starts as one placeholder line from the origin to (100, 100). When the editor still holds only that placeholder, the first placed shape replaces it with a draw function whose list is the new outline.
