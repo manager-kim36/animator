@@ -179,10 +179,11 @@ function view_reference_panel() {
 
 /**
  * The code panel that sits beside the drawing: the live editor and a reference
- * of the built-in inputs and functions. The latest code that runs is rendered
- * continuously, so there is no explicit apply step.
+ * of the built-in inputs and functions. `menu` is the drawing picker, shown in
+ * the header. The latest code that runs is rendered continuously, so there is
+ * no explicit apply step.
  */
-export function view_panel(on_collapse) {
+export function view_panel(menu, on_collapse) {
   return $html.div(
     listPrepend($attr.class$("code-panel"), $List$Empty$const),
     listPrepend(
@@ -194,17 +195,20 @@ export function view_panel(on_collapse) {
             listPrepend($html.text("draw code"), $List$Empty$const),
           ),
           listPrepend(
-            $html.button(
-              listPrepend(
-                $attr.class$("icon-btn"),
+            menu,
+            listPrepend(
+              $html.button(
                 listPrepend(
-                  $attr.attribute("title", "Hide code"),
-                  listPrepend($event.on_click(on_collapse), $List$Empty$const),
+                  $attr.class$("icon-btn"),
+                  listPrepend(
+                    $attr.attribute("title", "Hide code"),
+                    listPrepend($event.on_click(on_collapse), $List$Empty$const),
+                  ),
                 ),
+                listPrepend($html.text("⟨"), $List$Empty$const),
               ),
-              listPrepend($html.text("⟨"), $List$Empty$const),
+              $List$Empty$const,
             ),
-            $List$Empty$const,
           ),
         ),
       ),
