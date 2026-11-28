@@ -6,9 +6,11 @@ import drawing
 import editor
 import errors
 import examples
+import gleam/dynamic/decode
 import gleam/float
 import gleam/int
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import lustre
@@ -18,6 +20,7 @@ import lustre/element.{type Element}
 import lustre/element/html
 import lustre/event
 import parser
+import place
 import render
 import shape.{type Path}
 
@@ -100,6 +103,8 @@ pub type Model {
     drawings: List(#(String, String)),
     // The name of the drawing open in the editor.
     drawing_name: String,
+    // The shape tool armed for the next click on the board.
+    tool: Option(place.Tool),
   )
 }
 
@@ -117,6 +122,12 @@ pub type Msg {
   SelectDrawing(String)
   // prompt_drawing_name returned a name (already trimmed; "" is ignored).
   AddDrawing(String)
+
+  // Arm a shape tool. Choosing the armed tool puts it away.
+  SelectTool(place.Tool)
+  // A click on the board: canvas pixels, then the canvas element's CSS size.
+  // Placing writes drawing source and evaluates it; it does not draw a second way.
+  PlaceShape(Float, Float, Float, Float)
 }
 
 // ── Init ───────────────────────────────────────────────────────────────────────
@@ -141,6 +152,7 @@ pub fn init(_flags: Nil) -> #(Model, Effect(Msg)) {
       speed: speed_start,
       drawings:,
       drawing_name:,
+      tool: None,
     ),
     // Load the saved library before the first paint. Effects run first, so a
     // reload opens the stored drawing rather than flashing the examples.
@@ -249,7 +261,46 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         )
         Error(_) -> #(model, effect.none())
       }
+
+    SelectTool(tool) -> #(
+      Model(..model, tool: case model.tool {
+        Some(current) ->
+          case current == tool {
+            True -> None
+            False -> Some(tool)
+          }
+        None -> Some(tool)
+      }),
+      effect.none(),
+    )
+
+    // A click places the armed shape by inserting Path lines into the editor
+    // source, then evaluating that source the same way a keystroke does.
+    PlaceShape(px, py, width, height) ->
+      case model.tool, place.world_point(px, py, width, height) {
+        Some(tool), Ok(#(x, y)) -> place_shape(model, tool, x, y)
+        _, _ -> #(model, effect.none())
+      }
   }
+}
+
+// Write the shape into the open drawing and play the result from the start.
+// mount is what puts the text in the editor; SetCode is what evaluates it.
+fn place_shape(
+  model: Model,
+  tool: place.Tool,
+  x: Int,
+  y: Int,
+) -> #(Model, Effect(Msg)) {
+  let source = place.insert(model.source, default_code, tool, x, y)
+  #(
+    model,
+    effect.batch([
+      editor.mount(source, SetCode),
+      effect.from(fn(dispatch) { dispatch(SetCode(source)) }),
+      effect.from(fn(_) { render.reset_clock() }),
+    ]),
+  )
 }
 
 // A range input reports whole numbers without a decimal point ("-2", "3").
@@ -350,8 +401,7 @@ pub fn view(model: Model) -> Element(Msg) {
 fn view_anim(model: Model) -> Element(Msg) {
   html.div([attr.class("canvas-area")], [
     view_reveal_code(model),
-    // canvas.mjs looks up this id; .canvas sizes the square in animator.css.
-    html.canvas([attr.id("animation-canvas"), attr.class("canvas")]),
+    view_canvas(model),
     view_error(model),
     view_controls(model),
   ])
@@ -383,27 +433,96 @@ fn view_drawing_menu(model: Model) -> Element(Msg) {
   )
 }
 
+// canvas.mjs looks up this id; .canvas sizes the square in animator.css.
+// A click is a placement only while a shape tool is armed.
+fn view_canvas(model: Model) -> Element(Msg) {
+  let class = case model.tool {
+    Some(_) -> "canvas placing"
+    None -> "canvas"
+  }
+  let title = case model.tool {
+    Some(tool) -> "Click to place a " <> place.label(tool)
+    None -> "Choose a shape, then click the board"
+  }
+  html.canvas([
+    attr.id("animation-canvas"),
+    attr.class(class),
+    attr.attribute("title", title),
+    on_board_click(),
+  ])
+}
+
+fn on_board_click() -> attr.Attribute(Msg) {
+  event.on("click", {
+    use x <- decode.field("offsetX", decode.float)
+    use y <- decode.field("offsetY", decode.float)
+    use width <- decode.subfield(["target", "clientWidth"], decode.float)
+    use height <- decode.subfield(["target", "clientHeight"], decode.float)
+    decode.success(PlaceShape(x, y, width, height))
+  })
+}
+
 fn view_controls(model: Model) -> Element(Msg) {
   html.div([attr.class("controls")], [
-    range_slider(
-      "shape",
-      "shape-slider",
-      shape_min,
-      shape_max,
-      "1",
-      int.to_string(model.shape_slider),
-      SetShape,
-    ),
-    range_slider(
-      "speed",
-      "speed-slider",
-      speed_min,
-      speed_max,
-      "0.1",
-      float.to_string(model.speed),
-      SetSpeed,
-    ),
+    view_shape_tools(model),
+    html.div([attr.class("sliders")], [
+      range_slider(
+        "shape",
+        "shape-slider",
+        shape_min,
+        shape_max,
+        "1",
+        int.to_string(model.shape_slider),
+        SetShape,
+      ),
+      range_slider(
+        "speed",
+        "speed-slider",
+        speed_min,
+        speed_max,
+        "0.1",
+        float.to_string(model.speed),
+        SetSpeed,
+      ),
+    ]),
   ])
+}
+
+fn view_shape_tools(model: Model) -> Element(Msg) {
+  html.div(
+    [
+      attr.class("shape-tools"),
+      attr.attribute("role", "toolbar"),
+      attr.attribute("aria-label", "Shapes"),
+      attr.attribute("data-test-id", "shape-tools"),
+    ],
+    list.append(
+      [html.span([attr.class("shape-tools-label")], [html.text("place")])],
+      list.map(place.tools(), fn(tool) { view_shape_tool(model, tool) }),
+    ),
+  )
+}
+
+fn view_shape_tool(model: Model, tool: place.Tool) -> Element(Msg) {
+  let selected = case model.tool {
+    Some(current) -> current == tool
+    None -> False
+  }
+  let pressed = case selected {
+    True -> "true"
+    False -> "false"
+  }
+  html.button(
+    [
+      attr.type_("button"),
+      attr.classes([#("shape-tool", True), #("selected", selected)]),
+      attr.attribute("data-test-id", "shape-tool-" <> place.label(tool)),
+      attr.attribute("title", place.hint(tool)),
+      attr.attribute("aria-pressed", pressed),
+      event.on_click(SelectTool(tool)),
+    ],
+    [html.text(place.label(tool))],
+  )
 }
 
 fn range_slider(
