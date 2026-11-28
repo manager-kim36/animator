@@ -215,13 +215,55 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
   right: 12px;
   bottom: 12px;
   display: flex;
-  gap: 16px;
-  align-items: center;
+  flex-direction: column;
+  gap: 8px;
   padding: 8px 12px;
   border: 1px solid #3a3a5e;
   border-radius: 4px;
   background: rgba(15, 15, 30, 0.92);
 }
+.sliders {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+/* Shape tools. A click on the board writes the outline into the editor. */
+.shape-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+}
+.shape-tools-label {
+  color: #b8a888;
+  font-family: monospace;
+  font-size: 12px;
+  margin-right: 2px;
+}
+.shape-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #2a2a4a;
+  color: #d4c5a0;
+  border: 1px solid #4a4a8a;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: monospace;
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 8px;
+}
+.shape-tool:hover { background: #3a3a5e; }
+.shape-tool.selected {
+  background: #3a3a5e;
+  border-color: #e8d8b0;
+  color: #e8d8b0;
+}
+.shape-tool:focus { outline: 1px solid #6a6aaa; }
+.canvas.placing { cursor: crosshair; }
 .control {
   flex: 1;
   min-width: 0;
